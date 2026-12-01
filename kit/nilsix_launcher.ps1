@@ -188,7 +188,7 @@ function Install-NilsixLauncher([string]$Game, [string]$Base, [string]$State, [s
         try {
             foreach ($e in $z.Entries) {
                 $rel = $e.FullName.Substring($e.FullName.IndexOf('/') + 1)   # (under the archive's one top folder)
-                if (-not $e.Name -or $rel -notmatch '^(OpenSmash\.Launcher|OpenSmash\.Core|locales|media)/') { continue }
+                if (-not $e.Name -or $rel -notmatch '^(OpenSmash\.Launcher|OpenSmash\.Core|OpenSmash\.Avalonia/Core|locales|media)/') { continue }   # (Avalonia/Core: ThemePresets.cs, linked by the launcher's csproj since 0.5.5)
                 if ($rel -match '(^|/)\.\.(/|$)|:|\\') { throw "unsafe path in the source archive: $($e.FullName)" }
                 $dst = Join-Path $src ($rel.Replace('/', '\'))
                 New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null
