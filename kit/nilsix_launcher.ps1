@@ -117,6 +117,27 @@ function Add-NilsixPage([string]$Ui, [string]$KitDir) {
           'Theme.Label(g, NilsixInstalled(packages), hf, A(Theme.Dim), x, top - 26 * s, 20 * s, sp); PaintNilsixModSearch(g, x, top, cw, sizeR);', 1),
         @((Join-Path $Ui 'LauncherForm.Paint.cs'), 'PaintHeader(g, W, H);', 'NilsixSearchPlace(); PaintHeader(g, W, H);', 1)) `
         '  Nilsix tools: the MODS page changed in this release, so no search on it' '  Nilsix tools : la page MODS a changé dans cette version, donc pas de recherche dessus'
+    # (kit 5.17, since 0.5.7 PLAY opens a Play page of cards: MOD ONLY is a card beside PLAY MODDED - four cards in a row
+    # above the RANKED card, or two rows of two - then the same launch_mode.txt and Play steps as below)
+    $playMenu = Join-Path $Ui 'LauncherForm.PlayMenu.cs'
+    if (Test-Path -LiteralPath $playMenu) {
+        Add-NilsixHooks @(
+            @($playMenu, '? new[] { "play:vanilla", "play:mods", "play:hostjoin", "play:arena" }',
+              '? new[] { "play:vanilla", "play:mods", "play:modonly", "play:hostjoin", "play:arena" }', 1),
+            @($playMenu, ': new[] { "play:vanilla", "play:mods", "play:hostjoin" };',
+              ': new[] { "play:vanilla", "play:mods", "play:modonly", "play:hostjoin" };', 1),
+            @($playMenu, 'static int PlayColumns => CompetitiveOn ? 3 : 2;', 'static int PlayColumns => CompetitiveOn ? 4 : 2;', 1),
+            @($playMenu, 'case "play:mods":', 'case "play:mods": case "play:modonly":', 1),
+            @($playMenu, 'SetLaunchMode(id == "play:vanilla" ? "vanilla" : "mods");',
+              'SetLaunchMode(id == "play:vanilla" ? "vanilla" : id == "play:modonly" ? "modonly" : "mods");', 1),
+            @($playMenu, '"play:mods" => ("MODS", "PLAY MODDED", "The game with your enabled mods."),',
+              '"play:mods" => ("MODS", "PLAY MODDED", "The game with your enabled mods."), "play:modonly" => ("MOD ONLY", "PLAY MOD ONLY", "Your mods, and only the mods'' new fighters on the select screen."),', 1),
+            @($playMenu, 'id == "play:mods" ? Theme.Accent : Color.Empty', 'id == "play:mods" || id == "play:modonly" ? Theme.Accent : Color.Empty', 1),
+            @((Join-Path $Ui 'LauncherForm.cs'), 'LoadLaunchMode();', 'LoadLaunchMode(); NilsixLoadModOnly();', 1),
+            @((Join-Path $Ui 'LauncherForm.cs'), 'if (!await PrepareModsForLaunch()) return;',
+              'NilsixModOnlyUndo(); if (!await PrepareModsForLaunch() || !await NilsixModOnly()) return;', 1)) `
+            '  Nilsix tools: the Play page changed in this release, so no MOD ONLY' '  Nilsix tools : la page Jouer a changé dans cette version, donc pas de MOD ONLY'
+    } else {
     # (kit 5.12, Play's MOD ONLY mode: the modes, launch_mode.txt read back, Play's step after the mods are applied, the
     # label on both Play buttons and the header button's width)
     Add-NilsixHooks @(
@@ -129,6 +150,7 @@ function Add-NilsixPage([string]$Ui, [string]$KitDir) {
         @((Join-Path $Ui 'LauncherForm.Paint.cs'), 'float labelW = Math.Max(Theme.TextWidth(g, "PLAY", cf, csp), Theme.TextWidth(g, "VANILLA", cf, csp));',
           'float labelW = Math.Max(Math.Max(Theme.TextWidth(g, "PLAY", cf, csp), Theme.TextWidth(g, "VANILLA", cf, csp)), Theme.TextWidth(g, "MOD ONLY", cf, csp));', 1)) `
         '  Nilsix tools: the Play button changed in this release, so no MOD ONLY' '  Nilsix tools : le bouton Jouer a changé dans cette version, donc pas de MOD ONLY'
+    }
     Copy-Item -LiteralPath (Join-Path $KitDir 'nilsix\LauncherForm.Nilsix.cs') -Destination $Ui
     New-Item -ItemType Directory -Force -Path (Join-Path $Ui 'Nilsix') | Out-Null
     Copy-Item -LiteralPath (Join-Path $KitDir 'mods_sync.py') -Destination (Join-Path $Ui 'Nilsix')
