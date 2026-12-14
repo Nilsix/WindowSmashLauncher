@@ -94,15 +94,29 @@ function Add-NilsixPage([string]$Ui, [string]$KitDir) {
     # its files, then LauncherForm.Nilsix.cs and mods_sync.py (embedded) beside them
     Add-NilsixHook (Join-Path $Ui 'LauncherForm.Paint.cs') 'case "yuzu": PaintYuzuRoom(g, W, H); break;' `
         'case "nilsix": PaintNilsix(g, W, H); break;   case "yuzu": PaintYuzuRoom(g, W, H); break;' 1
-    Add-NilsixHook (Join-Path $Ui 'LauncherForm.Paint.cs') 'new[] { ("nav:settings", "SETTINGS"),' `
-        'new[] { ("nav:settings", "SETTINGS"), ("nav:nilsix", "NILSIX TOOLS"),' 2
-    Add-NilsixHook (Join-Path $Ui 'LauncherForm.Paint.cs') '_view == "competitive" ? "nav:competitive" : "nav:mods";' `
-        '_view == "competitive" ? "nav:competitive" : _view == "nilsix" ? "nav:nilsix" : "nav:mods";' 1
+    if (Test-NilsixHook (Join-Path $Ui 'LauncherForm.Paint.cs') 'static readonly (string Id, string Label)[] HeaderPages =' 1) {
+        # (0.6.0: one HeaderPages list, PLAY first, and HeaderPageOf)
+        Add-NilsixHook (Join-Path $Ui 'LauncherForm.Paint.cs') '("nav:settings", "SETTINGS") };' `
+            '("nav:nilsix", "NILSIX TOOLS"), ("nav:settings", "SETTINGS") };' 1
+        Add-NilsixHook (Join-Path $Ui 'LauncherForm.Paint.cs') '"settings" or "yuzu" or "remap" => "nav:settings", _ => "nav:mods",' `
+            '"settings" or "yuzu" or "remap" => "nav:settings", "nilsix" => "nav:nilsix", _ => "nav:mods",' 1
+    } else {
+        Add-NilsixHook (Join-Path $Ui 'LauncherForm.Paint.cs') 'new[] { ("nav:settings", "SETTINGS"),' `
+            'new[] { ("nav:settings", "SETTINGS"), ("nav:nilsix", "NILSIX TOOLS"),' 2
+        Add-NilsixHook (Join-Path $Ui 'LauncherForm.Paint.cs') '_view == "competitive" ? "nav:competitive" : "nav:mods";' `
+            '_view == "competitive" ? "nav:competitive" : _view == "nilsix" ? "nav:nilsix" : "nav:mods";' 1
+    }
     # (the page's jobs in the bar at the bottom, as on the MODS page, rather than the home page's strip: SetLoad)
-    Add-NilsixHook (Join-Path $Ui 'LauncherForm.Paint.cs') 'if (_loadOn && _view != "mods") PaintLoad(g, W, H);' `
-        'if (_loadOn && _view != "mods" && _view != "nilsix") PaintLoad(g, W, H);' 1
-    Add-NilsixHook (Join-Path $Ui 'LauncherForm.Paint.cs') 'if (_loadOn && _view == "mods")' `
-        'if (_loadOn && (_view == "mods" || _view == "nilsix"))' 1
+    if (Test-NilsixHook (Join-Path $Ui 'LauncherForm.Paint.cs') '_view is not ("mods" or "play" or "presets")' 1) {
+        # (0.6.0: the bar also on PLAY and the presets page)
+        Add-NilsixHook (Join-Path $Ui 'LauncherForm.Paint.cs') '_view is not ("mods" or "play" or "presets")' '_view is not ("mods" or "play" or "presets" or "nilsix")' 1
+        Add-NilsixHook (Join-Path $Ui 'LauncherForm.Paint.cs') '_view is "mods" or "play" or "presets"' '_view is "mods" or "play" or "presets" or "nilsix"' 2
+    } else {
+        Add-NilsixHook (Join-Path $Ui 'LauncherForm.Paint.cs') 'if (_loadOn && _view != "mods") PaintLoad(g, W, H);' `
+            'if (_loadOn && _view != "mods" && _view != "nilsix") PaintLoad(g, W, H);' 1
+        Add-NilsixHook (Join-Path $Ui 'LauncherForm.Paint.cs') 'if (_loadOn && _view == "mods")' `
+            'if (_loadOn && (_view == "mods" || _view == "nilsix"))' 1
+    }
     Add-NilsixHook (Join-Path $Ui 'LauncherForm.cs') 'if (ActivateCompetitiveHit(id)) return;' `
         'if (ActivateCompetitiveHit(id)) return;   if (ActivateNilsixHit(id)) return;' 1
     # (OpenSmash's self-update builds the next release's launcher with this page: LauncherForm.Nilsix.cs)
@@ -120,7 +134,17 @@ function Add-NilsixPage([string]$Ui, [string]$KitDir) {
     # (kit 5.17, since 0.5.7 PLAY opens a Play page of cards: MOD ONLY is a card beside PLAY MODDED - four cards in a row
     # above the RANKED card, or two rows of two - then the same launch_mode.txt and Play steps as below)
     $playMenu = Join-Path $Ui 'LauncherForm.PlayMenu.cs'
-    if (Test-Path -LiteralPath $playMenu) {
+    if ((Test-Path -LiteralPath $playMenu) -and (Test-NilsixHook $playMenu 'case "play:mods:room": PlayModded(room: true); return true;' 1)) {
+        # (kit 5.18, 0.6.0's PLAY page: a MOD ONLY link beside the MODDED card's "Private room", the card's preset
+        # switched on first as its PLAY does; the mode is not kept: each MOD ONLY start is this link)
+        Add-NilsixHooks @(
+            @($playMenu, 'case "play:mods:room": PlayModded(room: true); return true;',
+              'case "play:mods:room": PlayModded(room: true); return true;   case "play:modonly": if (!Busy) { SetLastMode("mods"); string nmPreset = _presetSel; _launchMode = "modonly"; StartPlay(async () => await HdrLeaveAsync() && await PresetPrepare(nmPreset)); } return true;', 1),
+            @($playMenu, 'if (live) PaintLink(g, "play:mods:room", "Private room", ix, goY + (goH - 22 * s) / 2, 22 * s);',
+              'if (live) { float nmW = PaintLink(g, "play:mods:room", "Private room", ix, goY + (goH - 22 * s) / 2, 22 * s); PaintLink(g, "play:modonly", "MOD ONLY", ix + nmW + 26 * s, goY + (goH - 22 * s) / 2, 22 * s); }', 1),
+            @((Join-Path $Ui 'LauncherForm.cs'), 'if (!await PrepareModsForLaunch()) return;', 'NilsixModOnlyUndo(); if (!await PrepareModsForLaunch() || !await NilsixModOnly()) return;', 1)) `
+            '  Nilsix tools: the Play page changed in this release, so no MOD ONLY' '  Nilsix tools : la page Jouer a changé dans cette version, donc pas de MOD ONLY'
+    } elseif (Test-Path -LiteralPath $playMenu) {
         Add-NilsixHooks @(
             @($playMenu, '? new[] { "play:vanilla", "play:mods", "play:hostjoin", "play:arena" }',
               '? new[] { "play:vanilla", "play:mods", "play:modonly", "play:hostjoin", "play:arena" }', 1),
@@ -152,6 +176,10 @@ function Add-NilsixPage([string]$Ui, [string]$KitDir) {
         '  Nilsix tools: the Play button changed in this release, so no MOD ONLY' '  Nilsix tools : le bouton Jouer a changé dans cette version, donc pas de MOD ONLY'
     }
     Copy-Item -LiteralPath (Join-Path $KitDir 'nilsix\LauncherForm.Nilsix.cs') -Destination $Ui
+    if ([IO.File]::ReadAllText((Join-Path $Ui 'LauncherForm.cs')) -notmatch '\b_updatePrompt\b') {
+        # (0.6.0: no update question painted over the page any more)
+        Add-NilsixHook (Join-Path $Ui 'LauncherForm.Nilsix.cs') ' || _updatePrompt' '' 1
+    }
     New-Item -ItemType Directory -Force -Path (Join-Path $Ui 'Nilsix') | Out-Null
     Copy-Item -LiteralPath (Join-Path $KitDir 'mods_sync.py') -Destination (Join-Path $Ui 'Nilsix')
 }
