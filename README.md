@@ -208,7 +208,9 @@ Windows, le nom du PC et les adresses IP publiques sont masqués dans le rapport
   `file:///D:/WindowSmashLauncher/kit/`) remplace GitHub pour les tests.
 - `kit/mods_sync.py` : `make` écrit le fichier .bat, qui contient ce script et la liste des mods. Sur l'autre PC, `sync`
   fait la synchro puis la vérifie (`check` vérifie seulement). Le code est calculé sur la liste de mods que le jeu
-  échange en ligne (`runtime/net_relay.c`) ; la vérification compare aussi l'ordre des mods et les plugins. Les étapes
+  échange en ligne (`runtime/net_relay.c`) ; la vérification compare aussi l'ordre des mods et les plugins (sauf
+  `libstage_alts.nro` et `libstage_config.nro`, ceux de HDR : ils restent dans `skyline\plugins` une fois HDR installé, mais Jouer ne
+  les lance pas sans HDR). Les étapes
   de `make` vont dans la barre en bas d'OpenSmash (lignes `PROGRESS <0 à 1, ou -1> <texte>`, `SetLoad`).
   `make --fuse` écrit un fichier de fusion (`"mode": "fuse"` dans la liste, mods activés seulement) ; son `sync`
   écrit le fichier de retour. Les fichiers vont dans `<--out>\Synchro mods` ou `<--out>\Fusion mods` (en anglais

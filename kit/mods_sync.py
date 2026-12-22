@@ -169,13 +169,17 @@ def sha256(path):
     return h.hexdigest()
 
 
+# HDR's stage plugins, there for good once HDR is installed: Play runs them only with HDR on (skyline.py write_list)
+HDR_PLUGINS = ("libstage_alts.nro", "libstage_config.nro")
+
+
 def plugins(root):
-    """{file: sha256} of the standard plugins (skyline/plugins/*.nro: tools/skyline.py standard)"""
+    """{file: sha256} of the standard plugins (skyline/plugins/*.nro: tools/skyline.py standard), without HDR's"""
     folder = os.path.join(root, "skyline", "plugins")
     out = {}
     if os.path.isdir(folder):
         for n in sorted(os.listdir(folder)):
-            if n.lower().endswith(".nro") and os.path.isfile(os.path.join(folder, n)):
+            if n.lower().endswith(".nro") and n.lower() not in HDR_PLUGINS and os.path.isfile(os.path.join(folder, n)):
                 out[n] = sha256(os.path.join(folder, n))
     return out
 
@@ -910,6 +914,7 @@ def checked(man):
     wanted = man.get("plugins") or {}
     if not isinstance(wanted, dict) or not all(folder(n) and text(v, 64) for n, v in wanted.items()):
         bad("plugins")
+    man["plugins"] = {n: v for n, v in wanted.items() if n.lower() not in HDR_PLUGINS}   # (a list made before kit 6.3)
     return man
 
 
