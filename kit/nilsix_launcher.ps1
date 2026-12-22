@@ -131,6 +131,11 @@ function Add-NilsixPage([string]$Ui, [string]$KitDir) {
           'Theme.Label(g, NilsixInstalled(packages), hf, A(Theme.Dim), x, top - 26 * s, 20 * s, sp); PaintNilsixModSearch(g, x, top, cw, sizeR);', 1),
         @((Join-Path $Ui 'LauncherForm.Paint.cs'), 'PaintHeader(g, W, H);', 'NilsixSearchPlace(); PaintHeader(g, W, H);', 1)) `
         '  Nilsix tools: the MODS page changed in this release, so no search on it' '  Nilsix tools : la page MODS a changé dans cette version, donc pas de recherche dessus'
+    # (kit 6.0: a friend's request, shown over any page)
+    Add-NilsixHooks @(
+        ,@((Join-Path $Ui 'LauncherForm.Paint.cs'), 'PaintStatus(g, W, H);', 'PaintStatus(g, W, H);   PaintNilsixAsk(g, W, H);', 1)
+    ) "  This OpenSmash changed its pages: friends' requests show on the NILSIX TOOLS page only, until the kit is updated." `
+        "  Cet OpenSmash a changé ses pages : les demandes d'amis ne s'affichent que sur la page NILSIX TOOLS, en attendant une mise à jour du kit."
     # (kit 5.17, since 0.5.7 PLAY opens a Play page of cards: MOD ONLY is a card beside PLAY MODDED - four cards in a row
     # above the RANKED card, or two rows of two - then the same launch_mode.txt and Play steps as below)
     $playMenu = Join-Path $Ui 'LauncherForm.PlayMenu.cs'

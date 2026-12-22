@@ -1,0 +1,19 @@
+name = "nilsix-amis"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+preview_urls = false
+
+[vars]
+DISCORD_APP = "1584891958688747613"
+DISCORD_API = "https://discord.com/api/v10"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "nilsix-friends"
+database_id = "850606b2-f592-4262-b6cf-6f23daa9793c"
+
+[[ratelimits]]
+name = "LIMIT"
+namespace_id = "1001"
+simple = { limit = 40, period = 60 }

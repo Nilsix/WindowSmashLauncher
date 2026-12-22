@@ -39,7 +39,29 @@ publiée d'OpenSmash, avec la même version : le jeu ne change pas, et tu restes
 l'OpenSmash.exe normal. Si la compilation échoue (pas d'internet, disque plein), tu gardes l'OpenSmash.exe normal, et
 le kit réessaie à son prochain lancement.
 
-Pour jouer en ligne avec des mods, il faut exactement les mêmes des deux côtés :
+Pour jouer en ligne avec des mods, il faut exactement les mêmes des deux côtés. Entre deux personnes qui ont NILSIX
+TOOLS, ça se fait sans fichier.
+
+### Les amis : sans fichier à envoyer
+
+1. Dans NILSIX TOOLS, clique sur **SE CONNECTER AVEC DISCORD** : ton navigateur s'ouvre, clique sur Autoriser. Ton
+   ami fait pareil de son côté.
+2. **AJOUTER UN AMI** : tape son pseudo Discord (son nom d'utilisateur, pas son surnom). Il accepte dans son launcher.
+3. **SYNCHRO** lui envoie ta liste de mods : s'il accepte, il a exactement les mêmes mods que toi. **FUSION** ajoute tes
+   mods activés aux siens : s'il accepte, le résultat te revient et s'applique tout seul chez toi.
+
+La demande s'affiche en bas à droite de son launcher, sur toutes les pages. S'il est hors ligne, elle l'attend 7 jours.
+Rien ne démarre pendant une partie. Les règles et les codes sont ceux des fichiers, décrits plus bas.
+
+Ce que garde le serveur des amis : ton identifiant, ton pseudo et ton nom Discord, tes amis, et les listes de mods en
+attente (des noms et des numéros GameBanana, jamais de fichier). Pas d'e-mail, pas de mot de passe, pas de message
+Discord : l'autorisation Discord sert une seule fois, à la connexion, et n'est gardée nulle part. N'accepte en ami que
+des personnes que tu connais : elles pourront te proposer des mods.
+
+### Avec un fichier
+
+Le bouton **FICHIERS** (en haut à droite) ouvre l'ancienne page. Elle sert aussi avec quelqu'un qui n'a pas NILSIX
+TOOLS :
 
 1. Dans NILSIX TOOLS, clique sur **CRÉER LE FICHIER**. Ses étapes s'affichent dans la barre en bas, comme les tâches
    d'OpenSmash. D'abord, tes mods qui ont une version plus récente sur GameBanana sont mis à jour tout seuls : même
@@ -198,6 +220,14 @@ Windows, le nom du PC et les adresses IP publiques sont masqués dans le rapport
   au lancement suivant dans un autre mode (`NilsixModOnlyUndo`), et ajoute `.characters` à la liste de
   `dump/mods/applied.json`, d'où `runtime/net_relay.c` tire la liste de mods en ligne (l'apply suivant l'enlève ;
   `make` et `report` l'ignorent). Code de sortie 3 : rien à montrer, la raison affichée.
+- `friends-server/` : le serveur des amis (kit 6.0), un Worker Cloudflare et une base D1, sur le plan gratuit. Il
+  passe les listes de `mods_sync.py` (`make --out <fichier>.json`) entre deux launchers amis. La connexion Discord (PKCE,
+  sans clé secrète) se fait dans `LauncherForm.Nilsix.cs`, retour sur `http://127.0.0.1:47831/callback` ; le serveur
+  vérifie le jeton d'accès auprès de Discord et donne au launcher le sien, gardé dans
+  `%LOCALAPPDATA%\WindowSmash-setup\nilsix-friends.txt` (le serveur n'en a que le SHA-256). `checked` (`mods_sync.py`)
+  refuse une liste reçue qui sortirait du dossier `mods`. Un point d'accroche de plus (`PaintStatus`) affiche les
+  demandes sur toutes les pages. Tests : `test.mjs` ; `NILSIX_FRIENDS_URL` et `NILSIX_FRIENDS_FILE` changent le serveur
+  et le fichier du jeton.
 - `Diagnostic OpenSmash.bat` : le diagnostic, un script PowerShell entre `#@@BEGIN diag.ps1` et `#@@END diag.ps1`
   (CRLF, en-tête ASCII). `OPENSMASH_DIAG_OUT` change le fichier écrit, `OPENSMASH_DIAG_QUIET=1` n'ouvre pas
   l'Explorateur.

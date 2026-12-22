@@ -10,7 +10,8 @@
     mods_sync.py modonly --tree <game folder>                 (OpenSmash's Play set to MOD ONLY) the select screen with
                                                                the turned-on mods' characters only (mod_only)
 (--out: the game folder when not given; each kind of file in its own folder there, named in English "Mods sync" and
-"Mods fusion". --show: the file written is then shown selected in an Explorer window.)
+"Mods fusion". --show: the file written is then shown selected in an Explorer window. --out <file>.json: the manifest
+alone, no .bat: what two launchers that are friends pass each other, kit 6.0's LauncherForm.Nilsix.cs.)
 
 Online, two games are the same when the mods they report are (runtime/net_relay.c mod_set_make: for each mod of
 dump/mods/applied.json, its folder's name and a hash of its files' paths and sizes, plus ARCropolis' code patches when
@@ -475,11 +476,15 @@ def write(root, out, mods, os_mods, tree, state, fuse=False, back_to="", others=
         manifest["mode"] = "fuse"
     safe = re.sub(r"[^A-Za-z0-9 _.-]+", "_", who).strip(" ._") or "OpenSmash"
     kind = L("Mods fusion", "Fusion mods") if fuse else L("Mods sync", "Synchro mods")   # (the file's folder too)
-    if out.lower().endswith(".bat"):
+    if out.lower().endswith((".bat", ".json")):
         path = out
     else:
         os.makedirs(os.path.join(out, kind), exist_ok=True)
         path = os.path.join(out, kind, f"{kind} - {safe}.bat")
+    if path.lower().endswith(".json"):   # (the launchers send it themselves: nothing to tell the player to do)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(manifest, f)
+        return 0
     with open(path, "w", encoding="utf-8", newline="\r\n") as f:
         f.write(bat_text(manifest, safe))
     say(L(f"Written: {path}", f"Fichier créé : {path}"))
@@ -647,6 +652,45 @@ def entry_of(e):
     out = {"enabled": bool(e.get("enabled"))}
     out.update({k: e[k] for k in META if k in e})
     return out
+
+
+def checked(man):
+    """the manifest with only what sync may use as it is: it comes from another PC, and its names become folders in mods\\
+    and its ids a download's address and folder"""
+    def text(v, most=300):
+        return isinstance(v, str) and len(v) <= most and v.isprintable()
+
+    def folder(n):
+        return bool(text(n, 200) and n and n == n.strip() and not n.startswith(".") and not n.endswith(".") and not re.search(r'[\\/:*?"<>|]', n)
+                and not re.fullmatch(r"(?i)(con|prn|aux|nul|com\d|lpt\d)(\..*)?", n))
+
+    def bad(what):
+        raise ValueError(L(f"this mod list is refused: {what}", f"cette liste de mods est refusée : {what}"))
+    man = dict(man)
+    for k in ("from", "made", "opensmash", "fingerprint"):
+        if man.get(k) is not None and not text(man[k], 100):
+            bad(k)
+    mods = man.get("mods")
+    if not isinstance(mods, list) or len(mods) > 5000:
+        bad("mods")
+    man["mods"] = []
+    for e in mods:
+        if not isinstance(e, dict) or not folder(e.get("name")) or type(e.get("hash")) is not int:
+            bad(L("a mod's name", "le nom d'un mod") + f" ({str(e.get('name') if isinstance(e, dict) else e)[:60]!a})")
+        for k in ("gamebanana", "file_id"):
+            if e.get(k) not in (None, "") and not re.fullmatch(r"[0-9]{1,12}", str(e[k])):
+                bad(k)
+        man["mods"].append({k: v for k, v in e.items() if k in ("name", "enabled", "hash", "gamebanana", "file_id")
+                            or k in META and text(v) and (k != "image" or v.startswith("https://images.gamebanana.com/"))})   # (another address would learn this PC's)
+    if len({e["name"].lower() for e in man["mods"]}) != len(man["mods"]):
+        bad(L("two mods of one name", "deux mods du même nom"))
+    pairs = man.get("set") or []
+    if not isinstance(pairs, list) or not all(isinstance(p, list) and len(p) == 2 and text(p[0]) and type(p[1]) is int for p in pairs):
+        bad("set")
+    wanted = man.get("plugins") or {}
+    if not isinstance(wanted, dict) or not all(folder(n) and text(v, 64) for n, v in wanted.items()):
+        bad("plugins")
+    return man
 
 
 def sync(root, man, out=""):
@@ -1155,6 +1199,7 @@ def main(argv):
         if not isinstance(man, dict) or man.get("format") != FORMAT or man.get("sync") != SYNC:
             say(L("This is not a mods sync file of this version.", "Ce n'est pas un fichier de synchro de cette version."))
             return 2
+        man = checked(man)
         if a.command == "sync":
             return sync(root, man, out)
         mods, os_mods, _std = tools(root)
