@@ -941,7 +941,7 @@ namespace OpenSmash.Launcher
                 taken = true;
                 File.WriteAllText(list, v.GetProperty("manifest").GetRawText());
                 NilsixSay(NT($"{job} with {ask.Name}...", $"{job} avec {ask.Name}..."));
-                int code = await NilsixRun(NT($"{job} WITH ", $"{job} AVEC ") + ask.Name.ToUpper(), "sync", "--manifest", list, "--out", result);
+                int code = await NilsixRun(NT($"{job} WITH ", $"{job} AVEC ") + ask.Name.ToUpper(), "sync", "--bar", "--manifest", list, "--out", result);
                 if (code == 0 && fuse)
                 {
                     using var doc = JsonDocument.Parse(File.ReadAllText(result));

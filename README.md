@@ -215,7 +215,10 @@ Windows, le nom du PC et les adresses IP publiques sont masqués dans le rapport
   `Mods sync`, `Mods fusion`) ; sans `--out`, dans le dossier OpenSmash (`--tree`). `--show` affiche le fichier écrit
   dans l'Explorateur (le .bat le passe à `sync`). Le .bat ferme OpenSmash comme sa croix (`CloseMainWindow`), et refuse
   si le jeu tourne. Après avoir appliqué les mods, `sync` fait les étapes de `os_mods.py refresh` (`refresh_plugins`)
-  quand `skyline.plugin_refresh_reason` en donne une raison. `modonly` (MOD ONLY, lancé par Play après l'apply)
+  quand `skyline.plugin_refresh_reason` en donne une raison. Depuis le kit 6.2, `gb_install` télécharge jusqu'à 8 morceaux à la fois (les serveurs de fichiers de
+  GameBanana vont de 0,1 à 9 Mo/s, et un téléchargement coupé reprend où il en était), dézippe pendant ce temps, et garde
+  les mods déjà téléchargés dans `dump/mods_sync` si OpenSmash est fermé avant la fin. `--bar` met les étapes de `sync`
+  dans la barre du launcher. `modonly` (MOD ONLY, lancé par Play après l'apply)
   réécrit `mods/.characters/ui/param/database/ui_chara_db.prc` : les persos du jeu qui ne sont ni Aléatoire ni le
   combattant d'un moveset passent à `disp_order` -1 et `can_select` faux, comme les lignes cachées du jeu (`disp_order` -1 seul les laissait à l'écran, 5.12-5.13). Les mêmes lignes vont aussi dans `mods/.characters/database/nilsix_modonly.json` (`character_database_entries`, la base JSON de The CSK Collection) : le vrai plugin refait l'écran de sélection à partir des lignes du jeu et ignorait le fichier. Un `ui_chara_db.prcxml` qui ne fait que modifier une ligne du jeu (Diluc : `color_num`) ne compte pas comme un nouveau perso. Il écrit `dump/mods/nilsix_modonly.json`, qui fait refaire l'apply
   au lancement suivant dans un autre mode (`NilsixModOnlyUndo`), et ajoute `.characters` à la liste de

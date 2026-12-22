@@ -35,14 +35,19 @@ Runs with the OpenSmash folder's Python and its tools (tools/mods.py).
 """
 import argparse
 import collections
+import concurrent.futures
 import datetime
 import hashlib
 import json
 import os
+import queue
 import re
 import shutil
 import subprocess
 import sys
+import threading
+import urllib.request
+import zipfile
 
 FORMAT = "opensmash-mod-list"   # (tools/mods.py LIST_FORMAT: the Mods page's "import a list" reads these "mods" too)
 SYNC = 1
@@ -54,7 +59,7 @@ NATIVE = (".dll", ".so", ".dylib")
 OFF_PLUGINS = "off (mods sync)"   # (skyline/plugins/<this>: a plugin the sender doesn't have; the game reads only *.nro at the top)
 MARK = "#@@"                      # (the .bat's parts; built here so no line of this file starts with it)
 FR = False
-BAR = True   # (make's PROGRESS and RESULT lines, for the NILSIX TOOLS page; sync runs in the .bat's console: off)
+BAR = True   # (the PROGRESS and RESULT lines, for the NILSIX TOOLS page; a sync in the .bat's console: off)
 SHOW = False   # (--show: the file written, selected in Explorer)
 
 
@@ -136,6 +141,7 @@ def tools(root):
     import mods
     import os_mods
     import std_plugins
+    mods.extract = quick_unzip(mods.extract)
     return mods, os_mods, std_plugins
 
 
@@ -276,16 +282,238 @@ def game_running(tree):
         return True
 
 
-def bar(label):
-    """a download's progress in the bar at the bottom (gamebanana_install's progress(done, total)), once a percent"""
-    last = [None]
+PAGE = "_idRow,_sName,_aFiles,_aPreviewMedia,_aSubmitter,_aCategory"   # (what tools/mods.py gamebanana_install reads)
+CHUNK, CONNECTIONS = 8 << 20, 8
 
-    def p(done, total):
-        x = done * 100 // total if total else -1
-        if x != last[0]:
-            last[0] = x
-            step(label, x, 100 if x >= 0 else 0)
-    return p
+
+def gb_pages(mods, gbs):
+    """GameBanana's page of each of these mods: ({id: page}, the last error). 40 a request; one that doesn't come that
+    way is asked alone, 6 at a time."""
+    pages, error = {}, None
+    for i in range(0, len(gbs), 40):
+        try:
+            for d in mods.gamebanana_get(f"/Mod/Multi?_csvRowIds={','.join(str(int(g)) for g in gbs[i:i + 40])}&_csvProperties={PAGE}")[0]:
+                if d.get("_aFiles"):
+                    pages[str(d["_idRow"])] = d
+        except Exception as ex:   # (one bad id refuses the whole request)
+            error = ex
+
+    def one(gb):
+        try:
+            return gb, mods.gamebanana_get(f"/Mod/{int(gb)}?_csvProperties={PAGE}")[0], None
+        except Exception as ex:
+            return gb, None, ex
+    left = [g for g in gbs if g not in pages]
+    for part in (left[:3], left[3:]):   # (none of the first three: no internet, not worth 30 s a page)
+        with concurrent.futures.ThreadPoolExecutor(6) as pool:
+            for gb, page, ex in pool.map(one, part):
+                if page is not None:
+                    pages[gb] = page
+                error = ex or error
+        if not pages:
+            break
+    return pages, error
+
+
+class Download:
+    """one file of a GameBanana page, fetched in pieces by download_all's connections"""
+    def __init__(self, page, f, path):
+        self.page, self.f, self.path = page, f, path
+        self.size = int(f.get("_nFilesize") or 0)
+        self.todo = list(range(0, self.size, CHUNK))[::-1]
+        self.active, self.error = 0, None
+
+
+def download_all(items, ctx, moved):
+    """Fetch these Downloads over CONNECTIONS connections in all, yielding each as it ends (error set when it failed).
+    GameBanana's file servers go from 0.1 to 9 MB/s, and one connection can be cut in the middle of a file: the
+    connections spread over up to that many files, then join on the ones left, and a piece cut short is asked again."""
+    ended, lock, stop = queue.Queue(), threading.Lock(), threading.Event()
+
+    def piece(d, at):
+        end = min(at + CHUNK, d.size)
+        with open(d.path, "r+b") as out:
+            out.seek(at)
+            tries = 0
+            while at < end and not stop.is_set():
+                before = at
+                try:
+                    req = urllib.request.Request(d.f["_sDownloadUrl"], headers={"User-Agent": "OpenSmash mod manager", "Range": f"bytes={at}-{end - 1}"})
+                    with urllib.request.urlopen(req, timeout=30, context=ctx) as r:
+                        if r.status != 206:   # (the whole file again for each piece: OpenSmash's own way instead)
+                            raise ValueError("no partial download")
+                        while at < end and not stop.is_set():
+                            data = r.read(min(1 << 16, end - at))
+                            if not data:
+                                break
+                            out.write(data)
+                            at += len(data)
+                            moved(len(data))
+                except OSError:   # (the network's, HTTP's included)
+                    if tries == 4:
+                        raise
+                tries = 0 if at > before else tries + 1
+                if tries == 5:
+                    raise OSError("the download was cut")
+                stop.wait(tries)
+
+    def work():
+        while not stop.is_set():
+            with lock:
+                live = [d for d in items if d.todo][:CONNECTIONS]
+                if not live:
+                    return
+                d = min(live, key=lambda x: x.active)
+                at = d.todo.pop()
+                d.active += 1
+            error = None
+            try:
+                piece(d, at)
+            except Exception as ex:
+                error = ex
+            with lock:
+                d.active -= 1
+                d.error = d.error or error
+                if d.error:
+                    d.todo.clear()
+                last = not d.active and not d.todo
+            if last:
+                ended.put(d)
+    for d in items:
+        with open(d.path, "wb") as f:
+            f.truncate(d.size)
+    threads = [threading.Thread(target=work, daemon=True) for _ in range(CONNECTIONS)]
+    try:
+        for t in threads:
+            t.start()
+        for _ in items:
+            yield ended.get()
+    finally:
+        stop.set()
+
+
+def quick_unzip(extract):
+    """tools/mods.py extract with a .zip's files written by 8 threads: an antivirus that looks at each new file made it
+    80 s for 700 files one by one"""
+    def unpack(archive, into):
+        if not zipfile.is_zipfile(archive):
+            return extract(archive, into)
+        with zipfile.ZipFile(archive) as z:
+            top = os.path.realpath(into) + os.sep
+            files = {}   # (a name twice: the last one, as one by one)
+            for m in z.infolist():
+                if not os.path.realpath(os.path.join(into, m.filename)).startswith(top):
+                    return extract(archive, into)   # (refused there, with its message)
+                if m.is_dir():
+                    z.extract(m, into)
+                else:
+                    files[m.filename.lower()] = m
+        files = list(files.values())
+
+        def some(k):
+            with zipfile.ZipFile(archive) as z:
+                for m in files[k::8]:
+                    z.extract(m, into)
+        with concurrent.futures.ThreadPoolExecutor(8) as pool:
+            list(pool.map(some, range(8)))
+    return unpack
+
+
+def gb_install(mods, stage, jobs, label, pages=None):
+    """GameBanana files into folders of their own under stage: jobs [(mod id, file id)], in any order; yields
+    (job, its Tree, the folders added, or the error). The files come together and are unpacked one by one meanwhile.
+    One already there from a run that was closed before its end (its .ok, written last) is not fetched again."""
+    todo, kept = [], []
+    for job in jobs:
+        try:
+            with open(os.path.join(stage, f"{job[0]}_{job[1]}.ok"), encoding="utf-8") as f:
+                added = json.load(f)
+            st = mods.Tree(os.path.join(stage, f"{job[0]}_{job[1]}"))
+            assert added and all(os.path.isdir(os.path.join(st.mods, n)) for n in added)
+            kept.append((job, st, added))
+        except (OSError, ValueError, AssertionError):
+            todo.append(job)
+    count = len(jobs)
+    if kept:
+        say(L(f"  {len(kept)} already downloaded last time", f"  {len(kept)} déjà téléchargés la dernière fois"))
+    for job, st, added in kept:
+        yield job, st, added, None
+    jobs = todo
+    if pages is None:
+        pages = gb_pages(mods, list(dict.fromkeys(gb for gb, _f in jobs)))[0]
+    items, alone = {}, []
+    os.makedirs(stage, exist_ok=True)
+    for gb, fid in jobs:
+        f = next((x for x in (pages.get(gb) or {}).get("_aFiles") or [] if str(x.get("_idRow")) == str(fid)), None)
+        if (f and f.get("_sAvResult") in (None, "", "clean") and f.get("_nFilesize") and f.get("_sMd5Checksum")
+                and str(f.get("_sDownloadUrl")).startswith("https://")):
+            items[Download(pages[gb], f, os.path.join(stage, f"{gb}_{fid}.download"))] = (gb, fid)
+        else:   # (its own message: no such file, refused by the virus scan...)
+            alone.append((gb, fid))
+    total, got, shown, ready = sum(d.size for d in items), [0], [-1], [len(kept)]
+    lock = threading.Lock()
+
+    def moved(n):
+        with lock:
+            got[0] += n
+            x = got[0] * 100 // total
+            if x != shown[0]:
+                shown[0] = x
+                step(f"{label} {ready[0]}/{count}", got[0], total)
+                if not BAR and x % 10 == 0:
+                    say(f"    {x}%")
+
+    def keep(job, added):
+        with open(os.path.join(stage, f"{job[0]}_{job[1]}.ok"), "w", encoding="utf-8") as f:
+            json.dump(added, f)
+
+    def tree(job):
+        path = os.path.join(stage, f"{job[0]}_{job[1]}")
+        shutil.rmtree(path, ignore_errors=True)
+        return mods.Tree(path)
+    if items:
+        say(L(f"  {total / 1e6:.0f} MB to download", f"  {total / 1e6:.0f} Mo à télécharger"))
+    for d in download_all(list(items), mods.ssl.create_default_context(), moved) if items else ():
+        job, st, added = items[d], None, None
+        try:
+            if d.error:
+                raise d.error
+            md5 = hashlib.md5()
+            with open(d.path, "rb") as f:
+                for data in iter(lambda: f.read(1 << 20), b""):
+                    md5.update(data)
+            if md5.hexdigest() != d.f["_sMd5Checksum"].lower():
+                raise OSError("checksum")
+            images = (d.page.get("_aPreviewMedia") or {}).get("_aImages") or []
+            image = f"{images[0]['_sBaseUrl']}/{images[0].get('_sFile530') or images[0]['_sFile']}" if images else ""
+            named = os.path.join(stage, f"{job[0]}_{job[1]}.file", os.path.basename(d.f["_sFile"]))   # (unpacked by its extension)
+            os.makedirs(os.path.dirname(named), exist_ok=True)
+            os.replace(d.path, named)
+            st = tree(job)
+            added = mods.install(st, named, d.page.get("_sName") or d.f["_sFile"], {   # (as gamebanana_install's)
+                "gamebanana": int(job[0]), "title": d.page.get("_sName", ""), "image": image,
+                "author": (d.page.get("_aSubmitter") or {}).get("_sName", ""),
+                "category": (d.page.get("_aCategory") or {}).get("_sName", ""), "file": d.f["_sFile"], "file_id": d.f["_idRow"],
+                "md5": d.f["_sMd5Checksum"]})
+        except Exception:   # (OpenSmash's own way, once, at the end: its message is the one shown)
+            alone.append(job)
+        for path in (d.path, os.path.join(stage, f"{job[0]}_{job[1]}.file")):
+            shutil.rmtree(path, ignore_errors=True) if os.path.isdir(path) else os.path.exists(path) and os.remove(path)
+        if added is not None:
+            keep(job, added)
+            ready[0] += 1
+            say(f"  [{ready[0]}/{count}] {d.page.get('_sName') or d.f['_sFile']}")
+            yield job, st, added, None
+    for job in alone:
+        st, added, error = tree(job), None, None
+        try:
+            added = mods.gamebanana_install(st, *job)
+            keep(job, added)
+        except Exception as ex:   # (mods.Error, the network, the archive: that mod only)
+            error = ex
+        ready[0] += 1
+        say(f"  [{ready[0]}/{count}] {(pages.get(job[0]) or {}).get('_sName') or job[0]}" + (f": {error}" if error else ""))
+        yield job, st, added, error
 
 
 def update(mods, os_mods, tree, state, only=None, apply=True):
@@ -305,18 +533,12 @@ def update(mods, os_mods, tree, state, only=None, apply=True):
     say(L("Checking GameBanana for newer files...", "Recherche de versions plus récentes sur GameBanana..."))
     label = L("CHECKING GAMEBANANA", "VÉRIFICATION SUR GAMEBANANA")
     gbs = list(dict.fromkeys(gb for gb, _fid in groups))
-    pages, failed = {}, []
-    for i, gb in enumerate(gbs):
-        step(label, i, len(gbs))
-        try:
-            pages[gb] = mods.gamebanana_get(f"/Mod/{int(gb)}?_csvProperties=_aFiles")[0].get("_aFiles") or []
-        except Exception as ex:   # (no internet, GameBanana down, a page taken off: those mods as they are)
-            failed.append(ex)
-            if not pages and len(failed) == 3:   # (three in a row from the start: no internet, not worth 30 s a page)
-                break
+    step(label)
+    whole, error = gb_pages(mods, gbs)   # (a page missing: no internet, GameBanana down, taken off: that mod as it is)
+    pages = {gb: d.get("_aFiles") or [] for gb, d in whole.items()}
     if not pages:
-        say(L(f"GameBanana could not be asked ({failed[0]}): the file gives your mods as they are.",
-              f"GameBanana n'a pas pu être interrogé ({failed[0]}) : le fichier donne tes mods tels quels."))
+        say(L(f"GameBanana could not be asked ({error}): the file gives your mods as they are.",
+              f"GameBanana n'a pas pu être interrogé ({error}) : le fichier donne tes mods tels quels."))
         return state
     todo = []
     for (gb, fid), names in groups.items():
@@ -350,13 +572,22 @@ def update(mods, os_mods, tree, state, only=None, apply=True):
         return state
     stage = os.path.join(tree.root, "dump", "mods_update")
     done = 0
-    for k, (gb, fid, names, title, new) in enumerate(todo, 1):
+    shutil.rmtree(stage, ignore_errors=True)
+    byfile = collections.defaultdict(list)   # (two old files of one page can have the same newer one)
+    for t in todo:
+        byfile[t[0], str(t[4]["_idRow"])].append(t)
+    ready = gb_install(mods, stage, [j for j, ts in byfile.items() if len(ts) == 1], L("UPDATING YOUR MODS", "MISE À JOUR DE TES MODS"), whole)
+    again = ((t[0], str(t[4]["_idRow"]), t) for ts in byfile.values() if len(ts) > 1 for t in ts)
+
+    def each():
+        for job, st, got, ex in ready:
+            yield byfile[job][0], st, got, ex
+        for gb, fid, t in again:
+            for _job, st, got, ex in gb_install(mods, stage, [(gb, fid)], L("UPDATING YOUR MODS", "MISE À JOUR DE TES MODS"), whole):
+                yield t, st, got, ex
+    for k, ((gb, fid, names, title, new), st, got, ex) in enumerate(each(), 1):
         say(L(f"Updating {title} ({k}/{len(todo)})...", f"Mise à jour de {title} ({k}/{len(todo)})..."))
-        shutil.rmtree(stage, ignore_errors=True)
-        st = mods.Tree(os.path.join(stage, f"{gb}_{new['_idRow']}"))
-        try:
-            got = mods.gamebanana_install(st, gb, new["_idRow"], bar(L("UPDATING ", "MISE À JOUR : ") + title.upper()) if BAR else progress())
-        except Exception as ex:   # (mods.Error, the network, the archive: that mod stays as it is)
+        if ex:   # (that mod stays as it is)
             say(L(f"  not updated, the download failed ({ex}): the file gives your version",
                   f"  pas mis à jour, le téléchargement a échoué ({ex}) : le fichier donne ta version"))
             continue
@@ -637,17 +868,6 @@ def bat_text(manifest, who):
 
 
 # ---- sync: the friend's side ------------------------------------------------------------------------------------
-def progress():
-    last = [-1]
-
-    def p(done, total):
-        pct = done * 100 // total if total else -1
-        if pct >= 0 and pct // 25 > last[0]:
-            last[0] = pct // 25
-            say(f"    {pct}%")
-    return p
-
-
 def entry_of(e):
     out = {"enabled": bool(e.get("enabled"))}
     out.update({k: e[k] for k in META if k in e})
@@ -747,8 +967,7 @@ def sync(root, man, out=""):
                 plan[n] = src
                 used.add(src)
     # 2. the others from GameBanana, the sender's own file, into dump/mods_sync first
-    stage = os.path.join(tree.root, "dump", "mods_sync")
-    shutil.rmtree(stage, ignore_errors=True)
+    stage = os.path.join(tree.root, "dump", "mods_sync")   # (one left by a run closed before its end: gb_install takes from it)
     groups, problems, staged = {}, [], {}
     for n, e in want.items():
         if n in plan:
@@ -760,13 +979,9 @@ def sync(root, man, out=""):
                               f"{n} : pas sur GameBanana : copie le dossier mods\\{n} du PC de {owner} dans le tien"))
     say(L(f"{len(plan)} of {len(want)} mods already here; {len(groups)} download(s) from GameBanana",
           f"{len(plan)} mods sur {len(want)} déjà là ; {len(groups)} téléchargement(s) depuis GameBanana"))
-    for i, ((gb, fid), names) in enumerate(groups.items(), 1):
-        e = want[names[0]]
-        say(f"  [{i}/{len(groups)}] {e.get('title') or names[0]} ({e.get('file') or fid})")
-        st = mods.Tree(os.path.join(stage, f"{gb}_{fid}"))
-        try:
-            got = mods.gamebanana_install(st, gb, fid, progress())
-        except Exception as ex:   # (mods.Error, the network, the archive: that mod only)
+    for job, st, got, ex in gb_install(mods, stage, list(groups), L("DOWNLOADING THE MODS", "TÉLÉCHARGEMENT DES MODS")):
+        names = groups[job]
+        if ex:   # (that mod only)
             problems += [L(f"{n}: the download failed ({ex}): run this file again", f"{n} : le téléchargement a échoué ({ex}) : relance ce fichier")
                          for n in names]
             continue
@@ -877,6 +1092,7 @@ def sync(root, man, out=""):
                 std_plugins.fetch(root, n, lambda t: say("  " + str(t)))
             except (Exception, SystemExit) as ex:   # (fetch says a download that isn't the release with SystemExit)
                 say(L(f"  plugin {n}: not downloaded ({ex})", f"  plugin {n} : pas téléchargé ({ex})"))
+    step(L("APPLYING THE MODS", "APPLICATION DES MODS"))
     # 6. applied as the Mods page does (tools/os_mods.py apply, without its pick rule: the sender's switches as they are)
     say(L("Applying the mods...", "Application des mods..."))
     mods.apply(tree, lambda t: say("  " + str(t)))
@@ -903,6 +1119,7 @@ def refresh_plugins(tree, mods, skyline):
         return
     say(L("Refreshing the mods' plugins, as REFRESH PLUGIN in OpenSmash (a few minutes, then a test start of the game)...",
           "Rafraîchissement des plugins des mods, comme REFRESH PLUGIN dans OpenSmash (quelques minutes, puis un démarrage test du jeu)..."))
+    step(L("PREPARING THE MODS' PLUGINS", "PRÉPARATION DES PLUGINS DES MODS"))
     log = lambda t: say("  " + str(t))
     try:
         jobs = skyline.build_jobs()
@@ -1180,9 +1397,10 @@ def main(argv):
     ap.add_argument("--lang", default="")
     ap.add_argument("--fuse", action="store_true")
     ap.add_argument("--show", action="store_true")
+    ap.add_argument("--bar", action="store_true")   # (sync run by the launcher: its steps in the bar too)
     a = ap.parse_args(argv[1:])
     FR = (a.lang or first_line(os.path.join(os.environ.get("LOCALAPPDATA", ""), "WindowSmash-setup", "lang.txt"))) == "fr"
-    BAR = a.command == "make"
+    BAR = a.command == "make" or a.bar
     SHOW = a.show
     root = os.path.abspath(a.tree)
     out = a.out or root
