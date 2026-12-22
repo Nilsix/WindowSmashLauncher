@@ -626,7 +626,7 @@ namespace OpenSmash.Launcher
         void NilsixFriendsStart()   // (from the first paint, out of it)
         {
             if (_nfTimer != null || IsDisposed) return;
-            try { _nfToken = File.ReadAllText(NilsixTokenFile).Trim(); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            _nfToken = NilsixLoadToken();
             _nfTimer = new System.Windows.Forms.Timer { Interval = 1000 };
             _nfTimer.Tick += (_, _) =>
             {
@@ -720,6 +720,49 @@ namespace OpenSmash.Launcher
             }
         }
 
+        // the token, readable by this Windows account only (DPAPI, as OpenSmash's own session file)
+        static void NilsixSaveToken(string token)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(NilsixTokenFile)!);
+            File.WriteAllBytes(NilsixTokenFile, System.Security.Cryptography.ProtectedData.Protect(Encoding.ASCII.GetBytes(token), null, System.Security.Cryptography.DataProtectionScope.CurrentUser));
+        }
+
+        static string NilsixLoadToken()   // ("" = signed out: no file, or one from another PC or account)
+        {
+            try
+            {
+                byte[] b = File.ReadAllBytes(NilsixTokenFile);
+                if (b.Length == 64 && b.All(c => Uri.IsHexDigit((char)c)))   // (kit 6.0 wrote it as it is)
+                {
+                    string old = Encoding.ASCII.GetString(b);
+                    NilsixSaveToken(old);
+                    return old;
+                }
+                return Encoding.ASCII.GetString(System.Security.Cryptography.ProtectedData.Unprotect(b, null, System.Security.Cryptography.DataProtectionScope.CurrentUser));
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException) { return ""; }
+        }
+
+        // (delete: the account, the friends and the requests on the server too; not done = still signed in, and said)
+        async void NilsixSignOut(bool delete)
+        {
+            string token = _nfToken;
+            if (!delete)
+            {
+                NilsixForgetToken();
+                NilsixSay(NT("Signed out.", "Déconnecté."));
+                try { await NilsixPost("/signout", new { }, token); } catch (Exception) { }   // (offline: the token just stays unused)
+                return;
+            }
+            try
+            {
+                await NilsixPost("/forget", new { }, token);
+                if (token == _nfToken) NilsixForgetToken();
+                NilsixSay(NT("Account deleted from the friends server.", "Compte supprimé du serveur des amis."));
+            }
+            catch (Exception e) { NilsixSay(NilsixWhy(e), true); }
+        }
+
         void NilsixForgetToken()
         {
             _nfToken = _nfCode = _nfName = "";
@@ -746,8 +789,7 @@ namespace OpenSmash.Launcher
                 string access = await NilsixDiscordToken(cancel.Token);
                 var v = await NilsixPost("/register", new { discord = access }, "");
                 string token = v.GetProperty("token").GetString() ?? "";
-                Directory.CreateDirectory(Path.GetDirectoryName(NilsixTokenFile)!);
-                File.WriteAllText(NilsixTokenFile, token);
+                NilsixSaveToken(token);
                 _nfToken = token;
                 NilsixSay("");
                 await NilsixPoll();
@@ -825,10 +867,10 @@ namespace OpenSmash.Launcher
             {
                 case "signin": NilsixSignIn(); break;
                 case "signout":
-                    string token = _nfToken;
-                    NilsixForgetToken();
-                    NilsixSay(NT("Signed out.", "Déconnecté."));
-                    _ = NilsixPost("/signout", new { }, token).ContinueWith(t => t.Exception);   // (offline: the token just stays unused)
+                    var how = System.Windows.Forms.MessageBox.Show(this, NT("Also delete your account from the friends server (your friends and requests)?\n\nYes: delete it. No: only sign out on this PC.",
+                        "Supprimer aussi ton compte du serveur des amis (tes amis et tes demandes) ?\n\nOui : tout supprimer. Non : juste te déconnecter sur ce PC."), "NILSIX TOOLS",
+                        System.Windows.Forms.MessageBoxButtons.YesNoCancel, System.Windows.Forms.MessageBoxIcon.Question, System.Windows.Forms.MessageBoxDefaultButton.Button2);
+                    if (how != System.Windows.Forms.DialogResult.Cancel) NilsixSignOut(how == System.Windows.Forms.DialogResult.Yes);
                     break;
                 case "add":
                     string name = (AskName(NT("Your friend's Discord user name", "Pseudo Discord de ton ami (nom d'utilisateur)"), "") ?? "").Trim().TrimStart('@').ToLowerInvariant();

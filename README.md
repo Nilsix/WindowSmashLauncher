@@ -56,7 +56,8 @@ Rien ne démarre pendant une partie. Les règles et les codes sont ceux des fich
 Ce que garde le serveur des amis : ton identifiant, ton pseudo et ton nom Discord, tes amis, et les listes de mods en
 attente (des noms et des numéros GameBanana, jamais de fichier). Pas d'e-mail, pas de mot de passe, pas de message
 Discord : l'autorisation Discord sert une seule fois, à la connexion, et n'est gardée nulle part. N'accepte en ami que
-des personnes que tu connais : elles pourront te proposer des mods.
+des personnes que tu connais : elles pourront te proposer des mods. **DÉCONNEXION** propose aussi de supprimer ton compte
+de ce serveur, avec tes amis et tes demandes.
 
 ### Avec un fichier
 
@@ -224,7 +225,8 @@ Windows, le nom du PC et les adresses IP publiques sont masqués dans le rapport
   passe les listes de `mods_sync.py` (`make --out <fichier>.json`) entre deux launchers amis. La connexion Discord (PKCE,
   sans clé secrète) se fait dans `LauncherForm.Nilsix.cs`, retour sur `http://127.0.0.1:47831/callback` ; le serveur
   vérifie le jeton d'accès auprès de Discord et donne au launcher le sien, gardé dans
-  `%LOCALAPPDATA%\WindowSmash-setup\nilsix-friends.txt` (le serveur n'en a que le SHA-256). `checked` (`mods_sync.py`)
+  `%LOCALAPPDATA%\WindowSmash-setup\nilsix-friends.txt`, chiffré par Windows pour ce compte
+  seulement depuis le kit 6.1 (le serveur n'en a que le SHA-256). `checked` (`mods_sync.py`)
   refuse une liste reçue qui sortirait du dossier `mods`. Un point d'accroche de plus (`PaintStatus`) affiche les
   demandes sur toutes les pages. Tests : `test.mjs` ; `NILSIX_FRIENDS_URL` et `NILSIX_FRIENDS_FILE` changent le serveur
   et le fichier du jeton.
